@@ -1,15 +1,11 @@
 #![cfg_attr(not(test), no_std)]
-use core::convert::TryInto;
 use embedded_graphics::{
-    drawable::Drawable,
     pixelcolor::{Rgb565, Rgb888},
     prelude::*,
-    primitives::Rectangle,
-    style::PrimitiveStyleBuilder,
-    DrawTarget,
+    primitives::{PrimitiveStyleBuilder, Rectangle},
 };
 use rand::rngs::SmallRng;
-use rand::{Rng, SeedableRng};
+use rand::{RngExt, SeedableRng};
 
 pub struct Plane<const N: usize> {
     board: [bool; N],
@@ -85,7 +81,7 @@ impl<const N: usize> Plane<N> {
         let mut rng = SmallRng::seed_from_u64(seed);
         for y in 0..self.height {
             for x in 0..self.width {
-                self.set(x, y, rng.gen::<bool>());
+                self.set(x, y, rng.random::<bool>());
             }
         }
     }
@@ -145,7 +141,7 @@ impl<const N: usize> Plane<N> {
         false
     }
 
-    pub fn draw<D: DrawTarget<Rgb565>>(&self, display: &mut D) -> Result<(), D::Error> {
+    pub fn draw<D: DrawTarget<Color = Rgb565>>(&self, display: &mut D) -> Result<(), D::Error> {
         for y in 0..self.height {
             for x in 0..self.width {
                 let x_p: i32 = x.try_into().unwrap();
@@ -161,14 +157,14 @@ impl<const N: usize> Plane<N> {
                         let style = PrimitiveStyleBuilder::new()
                             .fill_color(self.color.into())
                             .build();
-                        Rectangle::new(point_left, point_right)
+                        Rectangle::with_corners(point_left, point_right)
                             .into_styled(style)
                             .draw(display)?;
                     } else {
                         let style = PrimitiveStyleBuilder::new()
                             .fill_color(Rgb565::BLACK)
                             .build();
-                        Rectangle::new(point_left, point_right)
+                        Rectangle::with_corners(point_left, point_right)
                             .into_styled(style)
                             .draw(display)?;
                     }
@@ -211,30 +207,35 @@ impl<const N: usize> core::fmt::Debug for Plane<N> {
 
 #[cfg(test)]
 mod tests {
+    use embedded_graphics::{mock_display::MockDisplay, pixelcolor::Rgb565, prelude::*};
+
     #[test]
-    fn randomize_and_point() {
-        let mut plane = crate::Plane::<256>::new(4, 4).unwrap();
-        plane.randomize(1);
-        println!("{:?}", plane);
-        assert_eq!(plane.point(0, 0), true);
-        assert_eq!(plane.point(1, 0), false);
-        assert_eq!(plane.point(2, 0), false);
-        assert_eq!(plane.point(3, 0), true);
+    fn randomize() {
+        // The values for a seed depend on the version of rand.
+        let board = |seed| {
+            let mut plane = crate::Plane::<256>::new(8, 8).unwrap();
+            plane.randomize(seed);
+            plane.board
+        };
+        assert_eq!(board(1), board(1));
+        assert_ne!(board(1), board(2));
+        assert!(board(1).contains(&true));
+    }
+    #[test]
+    fn draw_magnified() {
+        let mut plane = crate::Plane::<256>::from_magnification(4, 4, 2).unwrap();
+        plane.set(1, 0, true);
+        plane.set(3, 2, true);
 
-        assert_eq!(plane.point(0, 1), false);
-        assert_eq!(plane.point(1, 1), true);
-        assert_eq!(plane.point(2, 1), true);
-        assert_eq!(plane.point(3, 1), false);
-
-        assert_eq!(plane.point(0, 2), false);
-        assert_eq!(plane.point(1, 2), false);
-        assert_eq!(plane.point(2, 2), true);
-        assert_eq!(plane.point(3, 2), true);
-
-        assert_eq!(plane.point(0, 3), false);
-        assert_eq!(plane.point(1, 3), false);
-        assert_eq!(plane.point(2, 3), true);
-        assert_eq!(plane.point(3, 3), false);
+        let mut display = MockDisplay::<Rgb565>::new();
+        plane.draw(&mut display).unwrap();
+        for y in 0..10 {
+            for x in 0..10 {
+                let live = matches!((x / 2, y / 2), (1, 0) | (3, 2));
+                let want = live.then_some(Rgb565::new(0, 63, 0));
+                assert_eq!(display.get_pixel(Point::new(x, y)), want, "({x}, {y})");
+            }
+        }
     }
     #[test]
     fn around_indices() {
